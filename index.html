@@ -180,7 +180,7 @@ details p,details li{color:var(--soft);font-size:15px}
           </div>
         </div>
         <p class="note" id="webpNote" hidden><b>Atenção:</b> se você abrir esse arquivo no "Criar figurinha" do WhatsApp, ele vira figurinha <b>parada</b>. Pra figurinha que mexe (com ou sem som), use a aba <b>Com som</b>: o WhatsApp transforma o vídeo em figurinha animada, e o som é opcional.</p>
-        <p class="note" id="howto" hidden><b>Agora no WhatsApp:</b> salve o vídeo, abra uma conversa, toque no ícone de figurinhas → <b>Criar figurinha</b> → escolha este vídeo → toque no ícone de som → <b>som original</b> → enviar.</p>
+        <div class="note" id="howto" hidden><p class="note"><b>Agora no WhatsApp:</b> toque em <b>Salvar vídeo</b>, abra uma conversa, toque no ícone de figurinhas → <b>Criar figurinha</b> → escolha este vídeo → <b>Cortar</b> → OK → toque no ícone de som no alto do editor → <b>som original</b> → enviar.</p><p class="note" style="margin-top:6px">Não use "Compartilhar" pra mandar direto: por esse caminho o WhatsApp trata como vídeo ou figurinha comum, sem som.</p><p class="note" style="margin-top:6px">Não apareceu o ícone de som? O WhatsApp ainda está liberando a <b>criação</b> de figurinha com som aos poucos (muita gente já recebe, mas ainda não cria). Atualize o WhatsApp ou entre no beta pela Play Store.</p></div>
       </div>
 
       <details>
@@ -188,7 +188,8 @@ details p,details li{color:var(--soft);font-size:15px}
         <ul>
           <li><b>Animada e estática</b> saem como arquivo de figurinha (WebP, 512×512). O "Criar figurinha" do WhatsApp deixa a animada parada; pra figurinha que mexe, prefira a aba <b>Com som</b>.</li>
           <li><b>Com som</b> sai um vídeo quadrado de até 5 s, já cortado, enquadrado e com texto. Salve no celular e, no WhatsApp: ícone de figurinhas → <i>Criar figurinha</i> → escolha esse vídeo → toque no ícone de som → <i>som original</i>. (Recurso novo do WhatsApp, liberado aos poucos.)</li>
-          <li>Vídeo do TikTok ou Instagram: salve o vídeo no celular primeiro e depois escolha aqui.</li>
+          <li>TikTok: cole o link aqui ou use Compartilhar → Fábrica de Figurinhas (no Android, com o app instalado). Instagram: baixe o Reels no celular e depois escolha aqui.</li>
+          <li>Figurinha com som precisa que o WhatsApp tenha liberado essa criação na sua conta. Se o ícone de som não aparece no editor do WhatsApp, ainda não chegou pra você.</li>
         </ul>
       </details>
     </div>
@@ -210,7 +211,7 @@ function fmt(t){return t.toFixed(1).replace('.',',')+'s'}
 async function loadFile(f){
   if(!f) return;
   if(st.src) URL.revokeObjectURL(st.src);
-  st.src = URL.createObjectURL(f);
+  st.src = URL.createObjectURL(f); st.file = f;
   st.ox = st.oy = 0; st.zoom = 1; $('zoom').value = 1;
   if(f.type.startsWith('image/')){
     st.isImg = true;
@@ -469,7 +470,81 @@ async function makeAnim(){
   done(new File([blob],'figurinha-animada.webp',{type:'image/webp'}),'Figurinha animada',blob.size,500);
 }
 
+// Figurinha com som: monta um MP4 padrão (H.264 + AAC) quadro a quadro com WebCodecs.
+// Não depende de tocar o vídeo em tempo real, então funciona mesmo se a tela apagar.
+// Se o navegador não tiver WebCodecs, cai na gravação em tempo real (MediaRecorder).
 async function makeClip(){
+  try{ if(await makeClipCodecs()) return; }
+  catch(e){ console.warn('WebCodecs falhou, usando gravação em tempo real', e) }
+  await makeClipRecorder();
+}
+
+const FPS=30, SR=48000;
+// som do trecho já com a velocidade aplicada; null se o vídeo não tiver som
+async function clipAudio(){
+  if(!st.file || st.file.size>120e6) throw new Error('arquivo grande demais pra decodificar o som');
+  const raw=await st.file.arrayBuffer();
+  let buf;
+  try{ buf=await new OfflineAudioContext(2,1,SR).decodeAudioData(raw) }catch(e){ return null }
+  const real=(st.b-st.a)/st.speed;
+  const off=new OfflineAudioContext(2, Math.max(1,Math.ceil(real*SR)), SR);
+  const s=off.createBufferSource(); s.buffer=buf; s.playbackRate.value=st.speed;
+  s.connect(off.destination); s.start(0, st.a, st.b-st.a);
+  return off.startRendering();
+}
+
+async function makeClipCodecs(){
+  if(!window.VideoEncoder || !window.AudioEncoder || !window.VideoFrame || !window.OfflineAudioContext) return false;
+  const vcfg={codec:'avc1.42E01F', width:512, height:512, bitrate:2_000_000, framerate:FPS, avc:{format:'avc'}};
+  const acodec=window.CLIP_AUDIO_CODEC||'mp4a.40.2';
+  const acfg={codec:acodec, sampleRate:SR, numberOfChannels:2, bitrate:128_000};
+  if(!(await VideoEncoder.isConfigSupported(vcfg)).supported) return false;
+  if(!(await AudioEncoder.isConfigSupported(acfg)).supported) return false;
+  status('Preparando o som…'); progress(0.02);
+  const audio=await clipAudio();
+  const {Muxer, ArrayBufferTarget}=await import('./lib/mp4/mp4-muxer.mjs');
+  const muxer=new Muxer({
+    target:new ArrayBufferTarget(), fastStart:'in-memory', firstTimestampBehavior:'offset',
+    video:{codec:'avc', width:512, height:512, frameRate:FPS},
+    audio: audio ? {codec: acodec.startsWith('mp4a')?'aac':'opus', sampleRate:SR, numberOfChannels:2} : undefined,
+  });
+  let err=null;
+  const ve=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m), error:e=>err=e});
+  ve.configure(vcfg);
+  const c=document.createElement('canvas'); c.width=c.height=512;
+  const real=(st.b-st.a)/st.speed, n=Math.max(1,Math.round(real*FPS));
+  status('Montando o vídeo…');
+  for(let i=0;i<n;i++){
+    if(err) throw err;
+    await seek(Math.min(st.b, st.a+i/FPS*st.speed)); render(c,512); draw();
+    const f=new VideoFrame(c,{timestamp:Math.round(i*1e6/FPS), duration:Math.round(1e6/FPS)});
+    ve.encode(f,{keyFrame:i%60===0}); f.close();
+    while(ve.encodeQueueSize>8) await new Promise(r=>setTimeout(r,5));
+    progress(0.05+0.85*(i+1)/n);
+  }
+  await ve.flush(); ve.close();
+  if(audio){
+    status('Juntando o som…');
+    const ae=new AudioEncoder({output:(c,m)=>muxer.addAudioChunk(c,m), error:e=>err=e});
+    ae.configure(acfg);
+    const L=audio.getChannelData(0), R=audio.getChannelData(audio.numberOfChannels>1?1:0), STEP=4800;
+    for(let o=0;o<audio.length;o+=STEP){
+      const len=Math.min(STEP,audio.length-o), data=new Float32Array(len*2);
+      data.set(L.subarray(o,o+len),0); data.set(R.subarray(o,o+len),len);
+      const ad=new AudioData({format:'f32-planar', sampleRate:SR, numberOfFrames:len, numberOfChannels:2, timestamp:Math.round(o/SR*1e6), data});
+      ae.encode(ad); ad.close();
+    }
+    await ae.flush(); ae.close();
+  }
+  if(err) throw err;
+  muxer.finalize();
+  const blob=new Blob([muxer.target.buffer],{type:'video/mp4'});
+  done(new File([blob],'figurinha-com-som.mp4',{type:'video/mp4'}),'Vídeo da figurinha com som',blob.size,null,'mp4');
+  if(!audio) $('rInfo').insertAdjacentHTML('beforeend',' <br><span class="warn">Esse vídeo não tem som.</span>');
+  return true;
+}
+
+async function makeClipRecorder(){
   if(!window.MediaRecorder) throw new Error('este navegador não grava vídeo.');
   const types=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
   const type=types.find(t=>MediaRecorder.isTypeSupported(t));
@@ -511,7 +586,11 @@ function done(file,label,size,limitKB,ext){
   $('dl').href=url; $('dl').download=file.name;
   const kb=Math.round(size/1024);
   $('rInfo').innerHTML = `<b>${label}</b> ${label.startsWith('Vídeo')?'pronto':'pronta'}. ${kb} KB` + (limitKB?` de ${limitKB} KB permitidos. <span class="ok">Dentro do limite do WhatsApp.</span>`:'.') + (ext==='webm'?' <br>Este celular gravou em WebM; se o WhatsApp recusar, use o Chrome atualizado.':'');
+  const isVid=file.type.startsWith('video');
   $('share').hidden = !(navigator.canShare && navigator.canShare({files:[file]}));
+  $('share').textContent = isVid ? 'Compartilhar' : 'Enviar pro WhatsApp';
+  $('share').classList.toggle('main', !isVid); $('dl').classList.toggle('main', isVid);
+  $('dl').textContent = isVid ? 'Salvar vídeo' : 'Salvar arquivo';
   $('howto').hidden = !file.type.startsWith('video');
   $('webpNote').hidden = file.type!=='image/webp' || label.startsWith('Figurinha estática');
   $('result').hidden=false; status('');
