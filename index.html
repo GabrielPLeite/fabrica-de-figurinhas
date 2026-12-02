@@ -526,7 +526,7 @@ async function fromLink(text){
   const m=String(text||'').match(/https?:\/\/\S+/); const ls=$('linkStatus');
   if(!m){ls.textContent='Não achei um link aí. Cole o link completo do TikTok.';return}
   const url=m[0];
-  if(/instagram\.com/i.test(url)){ls.textContent='Link do Instagram ainda não funciona. Por enquanto, salve o vídeo e use "Escolher vídeo".';return}
+  if(/instagram\.com/i.test(url)){ls.textContent='Instagram não abre por link. No Reels, toque no avião de papel → "Baixar" e depois use "Escolher vídeo" aqui.';return}
   if(!/tiktok\.com/i.test(url)){ls.textContent='Por enquanto só links do TikTok funcionam.';return}
   $('link').value=url; $('linkBtn').disabled=true;
   try{
