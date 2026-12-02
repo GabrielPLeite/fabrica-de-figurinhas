@@ -111,9 +111,9 @@ details p,details li{color:var(--soft);font-size:15px}
 
     <div class="card">
       <div class="tabs" role="group" aria-label="Tipo">
-        <button data-mode="anim" aria-pressed="true">Animada</button>
+        <button data-mode="clip" aria-pressed="true">Com som</button>
+        <button data-mode="anim" aria-pressed="false">Animada</button>
         <button data-mode="static" aria-pressed="false">Estática</button>
-        <button data-mode="clip" aria-pressed="false">Com som</button>
       </div>
 
       <fieldset id="trimBox">
@@ -179,13 +179,14 @@ details p,details li{color:var(--soft);font-size:15px}
             </div>
           </div>
         </div>
+        <p class="note" id="webpNote" hidden><b>Atenção:</b> se você abrir esse arquivo no "Criar figurinha" do WhatsApp, ele vira figurinha <b>parada</b>. Pra figurinha que mexe (com ou sem som), use a aba <b>Com som</b>: o WhatsApp transforma o vídeo em figurinha animada, e o som é opcional.</p>
         <p class="note" id="howto" hidden><b>Agora no WhatsApp:</b> salve o vídeo, abra uma conversa, toque no ícone de figurinhas → <b>Criar figurinha</b> → escolha este vídeo → toque no ícone de som → <b>som original</b> → enviar.</p>
       </div>
 
       <details>
         <summary>Como fica no WhatsApp?</summary>
         <ul>
-          <li><b>Animada e estática</b> saem no formato oficial de figurinha (WebP, 512×512, até 500 KB e 100 KB).</li>
+          <li><b>Animada e estática</b> saem como arquivo de figurinha (WebP, 512×512). O "Criar figurinha" do WhatsApp deixa a animada parada; pra figurinha que mexe, prefira a aba <b>Com som</b>.</li>
           <li><b>Com som</b> sai um vídeo quadrado de até 5 s, já cortado, enquadrado e com texto. Salve no celular e, no WhatsApp: ícone de figurinhas → <i>Criar figurinha</i> → escolha esse vídeo → toque no ícone de som → <i>som original</i>. (Recurso novo do WhatsApp, liberado aos poucos.)</li>
           <li>Vídeo do TikTok ou Instagram: salve o vídeo no celular primeiro e depois escolha aqui.</li>
         </ul>
@@ -200,7 +201,7 @@ details p,details li{color:var(--soft);font-size:15px}
 const $ = id => document.getElementById(id);
 const vid = $('vid'), cv = $('cv'), ctx = cv.getContext('2d');
 const S = 512;
-const st = {mode:'anim', fit:'cover', shape:'square', pos:'bottom', speed:1, zoom:1, ox:0, oy:0, a:0, b:0, dur:0, src:null, isImg:false, img:null, playing:false};
+const st = {mode:'clip', fit:'cover', shape:'square', pos:'bottom', speed:1, zoom:1, ox:0, oy:0, a:0, b:0, dur:0, src:null, isImg:false, img:null, playing:false};
 const LIMIT = {anim:10, clip:5};
 
 function fmt(t){return t.toFixed(1).replace('.',',')+'s'}
@@ -512,13 +513,14 @@ function done(file,label,size,limitKB,ext){
   $('rInfo').innerHTML = `<b>${label}</b> ${label.startsWith('Vídeo')?'pronto':'pronta'}. ${kb} KB` + (limitKB?` de ${limitKB} KB permitidos. <span class="ok">Dentro do limite do WhatsApp.</span>`:'.') + (ext==='webm'?' <br>Este celular gravou em WebM; se o WhatsApp recusar, use o Chrome atualizado.':'');
   $('share').hidden = !(navigator.canShare && navigator.canShare({files:[file]}));
   $('howto').hidden = !file.type.startsWith('video');
+  $('webpNote').hidden = file.type!=='image/webp' || label.startsWith('Figurinha estática');
   $('result').hidden=false; status('');
 }
 $('share').onclick=async()=>{
   try{ await navigator.share({files:[outFile]}) }catch(e){ if(e.name!=='AbortError') status('Não deu pra compartilhar daqui. Use "Salvar arquivo".') }
 };
 
-setMode('anim');
+setMode('clip');
 
 // ---------- buscar vídeo pelo link (TikTok) ----------
 // Usa o serviço gratuito tikwm.com pra achar o arquivo do vídeo sem marca d'água.
