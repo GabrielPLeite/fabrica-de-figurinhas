@@ -351,13 +351,17 @@ async function onTrim(which){
 }
 tA.oninput=()=>onTrim('a'); tB.oninput=()=>onTrim('b');
 
+// áudio: um único contexto, o som do vídeo sai no alto-falante e pode ser gravado
+let AC=null, SRC=null;
+function audioGraph(){ if(AC) return; AC=new (window.AudioContext||window.webkitAudioContext)(); SRC=AC.createMediaElementSource(vid); SRC.connect(AC.destination); }
+
 // tocar trecho em loop
-function stopPlay(){st.playing=false; vid.pause(); $('play').textContent='▶ Tocar trecho'}
+function stopPlay(){st.playing=false; vid.pause(); vid.muted=true; $('play').textContent='▶ Tocar trecho'}
 $('play').onclick=async()=>{
   if(st.playing) return stopPlay();
   st.playing=true; $('play').textContent='■ Parar';
   const end = st.mode==='static'? st.a+3 : st.b;
-  await seek(st.a); vid.playbackRate=st.speed; vid.muted=true; await vid.play();
+  await seek(st.a); vid.playbackRate=st.speed; vid.preservesPitch=false; vid.muted=false; if(AC) AC.resume(); await vid.play();
   const loop=async()=>{
     if(!st.playing) return;
     if(vid.currentTime>=end || vid.ended){ await seek(st.a); if(st.playing) vid.play(); }
@@ -471,11 +475,10 @@ async function makeClip(){
   const c=document.createElement('canvas'); c.width=c.height=512;
   const stream=c.captureStream(30);
   // áudio do vídeo
-  let actx=null;
+  let dest=null;
   try{
-    actx=new AudioContext();
-    if(!vid._srcNode){ vid._srcNode=actx.createMediaElementSource(vid) }
-    const dest=actx.createMediaStreamDestination(); vid._srcNode.connect(dest);
+    audioGraph(); await AC.resume();
+    dest=AC.createMediaStreamDestination(); SRC.connect(dest);
     dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
   }catch(e){ console.warn('sem áudio',e) }
   const rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:2_000_000});
@@ -492,7 +495,7 @@ async function makeClip(){
       requestAnimationFrame(tick);
     }; tick();
   });
-  vid.pause(); vid.muted=true; rec.stop(); await stopped;
+  vid.pause(); vid.muted=true; rec.stop(); await stopped; try{SRC.disconnect(dest)}catch(e){}
   const blob=new Blob(parts,{type:type.split(';')[0]});
   const ext=type.includes('mp4')?'mp4':'webm';
   done(new File([blob],'figurinha-com-som.'+ext,{type:blob.type}),'Vídeo da figurinha com som',blob.size,null,ext);
