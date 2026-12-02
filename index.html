@@ -34,6 +34,8 @@ h1{font-weight:800;font-size:clamp(30px,6vw,44px);line-height:1.05;letter-spacin
 .preview canvas{position:absolute;inset:0;width:100%;height:100%}
 .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--soft)}
 .empty b{display:block;font-size:20px;color:var(--ink);margin-bottom:6px}
+.link{margin-top:14px;border-top:2px dashed var(--chk1);padding-top:12px}
+.link .note{margin-top:6px}
 .hint{font-size:13px;color:var(--soft);margin:8px 2px 0}
 .pick{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .btn{appearance:none;border:2px solid var(--line);background:var(--panel);color:var(--ink);font:600 16px Rubik,system-ui,sans-serif;padding:10px 16px;border-radius:999px;min-height:44px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;text-decoration:none}
@@ -81,7 +83,7 @@ details p,details li{color:var(--soft);font-size:15px}
 <body>
 <div class="wrap">
   <h1>Fábrica de Figurinhas</h1>
-  <p class="sub">Escolha um vídeo, corte o pedaço que quer, enquadre e gere a figurinha pro WhatsApp. Tudo acontece no seu celular, nada é enviado pra internet.</p>
+  <p class="sub">Compartilhe um vídeo do TikTok (ou escolha um da galeria), corte o pedaço que quer, enquadre e gere a figurinha pro WhatsApp. A edição acontece toda no seu celular.</p>
 
   <div class="grid">
     <div class="stage">
@@ -96,6 +98,14 @@ details p,details li{color:var(--soft);font-size:15px}
           <input id="file" type="file" accept="video/*,image/*" hidden>
           <button class="btn" id="play" disabled>▶ Tocar trecho</button>
         </div>
+        <form class="link" id="linkForm">
+          <label class="l" for="link">Ou cole o link do TikTok</label>
+          <div class="row">
+            <input type="text" id="link" inputmode="url" placeholder="https://vt.tiktok.com/..." autocomplete="off">
+            <button class="btn" id="linkBtn" type="submit" style="flex:0 0 auto">Buscar</button>
+          </div>
+          <p class="note" id="linkStatus"></p>
+        </form>
       </div>
     </div>
 
@@ -507,9 +517,42 @@ $('share').onclick=async()=>{
 
 setMode('anim');
 
-// vídeo recebido pelo menu Compartilhar (Android)
+// ---------- buscar vídeo pelo link (TikTok) ----------
+// Usa o serviço gratuito tikwm.com pra achar o arquivo do vídeo sem marca d'água.
+async function fromLink(text){
+  const m=String(text||'').match(/https?:\/\/\S+/); const ls=$('linkStatus');
+  if(!m){ls.textContent='Não achei um link aí. Cole o link completo do TikTok.';return}
+  const url=m[0];
+  if(/instagram\.com/i.test(url)){ls.textContent='Link do Instagram ainda não funciona. Por enquanto, salve o vídeo e use "Escolher vídeo".';return}
+  if(!/tiktok\.com/i.test(url)){ls.textContent='Por enquanto só links do TikTok funcionam.';return}
+  $('link').value=url; $('linkBtn').disabled=true;
+  try{
+    ls.textContent='Procurando o vídeo no TikTok…';
+    const fd=new FormData(); fd.append('url',url); fd.append('hd','0');
+    const r=await fetch('https://www.tikwm.com/api/',{method:'POST',body:fd});
+    const j=await r.json();
+    if(j.code!==0||!j.data) throw new Error(j.msg||'vídeo não encontrado');
+    let play=j.data.play||j.data.wmplay;
+    if(!play) throw new Error(j.data.images?'esse post é de fotos, não de vídeo':'vídeo não encontrado');
+    if(play.startsWith('/')) play='https://www.tikwm.com'+play;
+    ls.textContent='Baixando o vídeo…';
+    const v=await fetch(play); if(!v.ok) throw new Error('falha ao baixar ('+v.status+')');
+    const blob=await v.blob();
+    await loadFile(new File([blob],'tiktok-'+(j.data.id||'video')+'.mp4',{type:'video/mp4'}));
+    ls.textContent=(j.data.title?'“'+j.data.title.slice(0,80)+'” ':'')+'carregado. Agora é só cortar!';
+  }catch(e){
+    console.error(e);
+    ls.textContent='Não consegui puxar esse vídeo ('+(e.message||'erro de conexão')+'). Tenta de novo em instantes, ou salve o vídeo e use "Escolher vídeo".';
+  }
+  $('linkBtn').disabled=false;
+}
+$('linkForm').addEventListener('submit',e=>{e.preventDefault(); fromLink($('link').value)});
+
+// vídeo ou link recebido pelo menu Compartilhar (Android)
 if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
-if(new URLSearchParams(location.search).has('shared')){
+const qs=new URLSearchParams(location.search);
+if(qs.get('link')){ history.replaceState(null,'',location.pathname); fromLink(qs.get('link')); }
+if(qs.has('shared')){
   caches.open('shared').then(async cache=>{
     const key=new URL('shared-file',location.href).href; const r=await cache.match(key); if(!r) return;
     const name=decodeURIComponent(r.headers.get('x-name')||'video.mp4');
